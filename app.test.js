@@ -2,6 +2,18 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 
+const dbConfig = {
+  host: process.env.DB_HOST || "127.0.0.1",
+  port: Number(process.env.DB_PORT || 5432),
+  database: process.env.POSTGRES_DB || "devops_db",
+  user: process.env.POSTGRES_USER || "devops_user",
+  password: process.env.POSTGRES_PASSWORD,
+};
+
+if (!dbConfig.password) {
+  throw new Error("POSTGRES_PASSWORD environment variable is required");
+}
+
 test("Notes API works with PostgreSQL", async (t) => {
   const port = 3100 + Math.floor(Math.random() * 1000);
 
@@ -10,11 +22,11 @@ test("Notes API works with PostgreSQL", async (t) => {
       ...process.env,
       PORT: String(port),
       TRUST_PROXY: "0",
-      DB_HOST: "127.0.0.1",
-      DB_PORT: "5432",
-      POSTGRES_DB: "devops_db",
-      POSTGRES_USER: "devops_user",
-      POSTGRES_PASSWORD: "devops_training_password_2026",
+      DB_HOST: dbConfig.host,
+      DB_PORT: String(dbConfig.port),
+      POSTGRES_DB: dbConfig.database,
+      POSTGRES_USER: dbConfig.user,
+      POSTGRES_PASSWORD: dbConfig.password,
     },
     stdio: "ignore",
   });
@@ -174,13 +186,7 @@ test("database migrations are applied only once", async () => {
   const { Pool } = require("pg");
   const { runMigrations } = require("./scripts/migrate");
 
-  const testPool = new Pool({
-    host: "127.0.0.1",
-    port: 5432,
-    database: "devops_db",
-    user: "devops_user",
-    password: "devops_training_password_2026",
-  });
+  const testPool = new Pool(dbConfig);
 
   try {
     await runMigrations(testPool);
