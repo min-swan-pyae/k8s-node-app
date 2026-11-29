@@ -2,6 +2,8 @@ const express = require("express");
 const { runMigrations } = require("./scripts/migrate");
 const { Pool } = require("pg");
 const os = require("os");
+const morgan = require("morgan");
+const promClient = require("@prometheus-io/client");
 const PORT = process.env.PORT || 3000;
 
 const app = express();
@@ -14,6 +16,56 @@ if (process.env.TRUST_PROXY === "1") {
 
 // Parse incoming JSON and limit request bodies to 10 KB.
 app.use(express.json({ limit: "10kb" }));
+
+// Log incoming HTTP requests.
+app.use(morgan("combined"));
+
+// Collect default Node.js metrics.
+promClient.collectDefaultMetrics();
+
+// Count completed HTTP requests.
+const httpRequestsTotal = new promClient.Counter({
+  name: "http_requests_total",
+  help: "Total number of HTTP requests",
+  labelNames: ["method", "route", "status_code"],
+});
+
+// Measure HTTP response duration in seconds.
+const httpRequestDuration = new promClient.Histogram({
+  name: "http_request_duration_seconds",
+  help: "Duration of HTTP requests in seconds",
+  labelNames: ["method", "route", "status_code"],
+  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
+});
+
+// Record metrics after each response finishes.
+app.use((req, res, next) => {
+  if (req.path === "/metrics") {
+    return next();
+  }
+
+  const start = process.hrtime.bigint();
+
+  res.on("finish", () => {
+    const duration =
+      Number(process.hrtime.bigint() - start) / 1e9;
+
+    const route = req.route
+      ? `${req.baseUrl}${req.route.path}`
+      : "unmatched";
+
+    const labels = {
+      method: req.method,
+      route,
+      status_code: String(res.statusCode),
+    };
+
+    httpRequestsTotal.inc(labels);
+    httpRequestDuration.observe(labels, duration);
+  });
+
+  next();
+});
 
 const pool = new Pool({
   host: process.env.DB_HOST,
@@ -186,6 +238,17 @@ app.delete("/notes/:id", async (req, res, next) => {
     }
 
     res.json({ message: "Note deleted" });
+  } catch (error) {
+    next(error);
+  }
+});
+
+
+// Prometheus metrics endpoint
+app.get("/metrics", async (req, res, next) => {
+  try {
+    res.set("Content-Type", promClient.register.contentType);
+    res.end(await promClient.register.metrics());
   } catch (error) {
     next(error);
   }
